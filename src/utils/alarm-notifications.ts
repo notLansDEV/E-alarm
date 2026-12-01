@@ -18,7 +18,7 @@ function getNotifications(): NotificationsModule | null {
   return notificationsModule;
 }
 
-function ensureHandler() {
+async function ensureHandler() {
   if (handlerSet) return;
   const Notifications = getNotifications();
   if (!Notifications) return;
@@ -32,6 +32,10 @@ function ensureHandler() {
         shouldShowList: true,
       }),
     });
+    await Notifications.setNotificationCategoryAsync('alarm-actions', [
+      { identifier: 'snooze', buttonTitle: 'Snooze', options: { opensAppToForeground: true } },
+      { identifier: 'dismiss', buttonTitle: 'Dismiss', options: { opensAppToForeground: true, isDestructive: true } },
+    ]).catch(() => {});
     handlerSet = true;
   } catch {
     // ignore in unsupported environments
@@ -55,11 +59,37 @@ function nextOccurrence(alarm: Alarm): Date | null {
   return null;
 }
 
-export async function syncAlarmNotifications(alarms: Alarm[], showOnLockScreen = true, notifyBefore = false) {
+function alarmNotifId(alarmId: string) {
+  return `alarm:${alarmId}`;
+}
+
+function alarmBeforeNotifId(alarmId: string) {
+  return `alarm-before:${alarmId}`;
+}
+
+async function cancelAlarmNotifications(Notifications: NotificationsModule) {
+  try {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    await Promise.all(
+      scheduled
+        .filter((n) => n.identifier.startsWith('alarm:') || n.identifier.startsWith('alarm-before:'))
+        .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {}))
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export async function syncAlarmNotifications(alarms: Alarm[], showOnLockScreen = true, notifyBefore = false, earphoneConnected = true) {
   try {
     const Notifications = getNotifications();
     if (!Notifications) return;
-    ensureHandler();
+    void ensureHandler();
+
+    if (!earphoneConnected) {
+      await cancelAlarmNotifications(Notifications);
+      return;
+    }
 
     const { status } = await Notifications.getPermissionsAsync();
     let finalStatus = status;
@@ -78,19 +108,25 @@ export async function syncAlarmNotifications(alarms: Alarm[], showOnLockScreen =
         lockscreenVisibility: showOnLockScreen
           ? Notifications.AndroidNotificationVisibility.PUBLIC
           : Notifications.AndroidNotificationVisibility.PRIVATE,
+        bypassDnd: true,
       });
     }
 
-    await Notifications.cancelAllScheduledNotificationsAsync();
+    await cancelAlarmNotifications(Notifications);
 
     for (const alarm of alarms.filter((a) => a.enabled)) {
       const date = nextOccurrence(alarm);
       if (!date) continue;
+      const bodyLabel = alarm.label?.trim() || 'Alarm';
       await Notifications.scheduleNotificationAsync({
+        identifier: alarmNotifId(alarm.id),
         content: {
-          title: alarm.label?.trim() || 'Alarm',
+          title: bodyLabel,
           body: 'Your alarm is ringing.',
           sound: 'default',
+          priority: Notifications.AndroidNotificationPriority.MAX,
+          categoryIdentifier: 'alarm-actions',
+          data: { alarmId: alarm.id, kind: 'alarm' },
           ...(Platform.OS === 'android' ? { channelId: 'alarms' } : {}),
         },
         trigger: {
@@ -103,10 +139,12 @@ export async function syncAlarmNotifications(alarms: Alarm[], showOnLockScreen =
         const beforeDate = new Date(date.getTime() - 10 * 60 * 1000);
         if (beforeDate.getTime() > Date.now()) {
           await Notifications.scheduleNotificationAsync({
+            identifier: alarmBeforeNotifId(alarm.id),
             content: {
-              title: alarm.label?.trim() || 'Alarm',
+              title: bodyLabel,
               body: 'Alarm will ring in 10 minutes.',
               sound: 'default',
+              data: { alarmId: alarm.id, kind: 'alarm-before' },
               ...(Platform.OS === 'android' ? { channelId: 'alarms' } : {}),
             },
             trigger: {
