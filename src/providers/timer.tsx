@@ -124,9 +124,11 @@ type TimerContextValue = {
   remaining: number;
   running: boolean;
   configuredTotal: number;
+  finished: boolean;
   start: (totalSeconds?: number) => void;
   pause: () => void;
   reset: () => void;
+  dismissFinished: () => void;
 };
 
 const timerSound = require('../../assets/sounds/alarm.wav');
@@ -138,6 +140,7 @@ export function TimerProvider({ children }: PropsWithChildren) {
   const [remaining, setRemaining] = useState(0);
   const [running, setRunning] = useState(false);
   const [configuredTotal, setConfiguredTotal] = useState(0);
+  const [finished, setFinished] = useState(false);
   const endAtRef = useRef<number | null>(null);
   const playerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
   const lastNotifSecondRef = useRef<number | null>(null);
@@ -149,6 +152,49 @@ export function TimerProvider({ children }: PropsWithChildren) {
     } catch {}
   }, []);
 
+  const syncNativeState = useCallback(() => {
+    if (!hasNativeTimerService() || !TimerForegroundService) return;
+    try {
+      const state = TimerForegroundService.getState();
+      if (!state || !state.running) {
+        // if native service stopped, clear stale JS running state
+        if (endAtRef.current != null) {
+          endAtRef.current = null;
+          setRunning(false);
+          setRemaining(0);
+          setConfiguredTotal(0);
+        }
+        return;
+      }
+      const left = state.paused
+        ? Math.max(0, Math.floor(state.remainingSeconds))
+        : Math.max(0, Math.round((state.endAtMillis - Date.now()) / 1000));
+      if (left <= 0) {
+        endAtRef.current = null;
+        setRunning(false);
+        setRemaining(0);
+        return;
+      }
+      setConfiguredTotal((prev) => (prev > 0 ? prev : left));
+      setRemaining(left);
+      if (state.paused) {
+        endAtRef.current = null;
+        setRunning(false);
+      } else {
+        endAtRef.current = Date.now() + left * 1000;
+        setRunning(true);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    queueMicrotask(() => syncNativeState());
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') syncNativeState();
+    });
+    return () => sub.remove();
+  }, [syncNativeState]);
+
   const playSound = useCallback(() => {
     try {
       const source = settings.timerRingtoneUri ? { uri: settings.timerRingtoneUri } : timerSound;
@@ -158,7 +204,7 @@ export function TimerProvider({ children }: PropsWithChildren) {
         playerRef.current.replace(source);
       }
       const p = playerRef.current;
-      p.loop = false;
+      p.loop = true;
       p.volume = 1;
       p.seekTo(0);
       p.play();
@@ -182,14 +228,12 @@ export function TimerProvider({ children }: PropsWithChildren) {
         endAtRef.current = null;
         if (hasNativeTimerService()) {
           try { TimerForegroundService!.stop(); } catch {}
-          dismissTimerNotification().catch(() => {});
-          cancelTimerDoneNotification().catch(() => {});
-        } else {
-          dismissTimerNotification().catch(() => {});
-          cancelTimerDoneNotification().catch(() => {});
-          Vibration.vibrate([0, 500, 300, 500]);
-          playSound();
         }
+        dismissTimerNotification().catch(() => {});
+        cancelTimerDoneNotification().catch(() => {});
+        setFinished(true);
+        Vibration.vibrate([0, 500, 300, 500], true);
+        playSound();
       }
     };
     tick();
@@ -206,6 +250,7 @@ export function TimerProvider({ children }: PropsWithChildren) {
   const start = useCallback((totalSeconds?: number) => {
     const total = remaining > 0 ? remaining : (totalSeconds ?? 0);
     if (total <= 0) return;
+    setFinished(false);
     stopSound();
     Vibration.cancel();
     if (remaining <= 0) setConfiguredTotal(totalSeconds ?? total);
@@ -214,6 +259,8 @@ export function TimerProvider({ children }: PropsWithChildren) {
     lastNotifSecondRef.current = total;
     setRunning(true);
     if (hasNativeTimerService()) {
+      const Notifications = getNotif();
+      if (Notifications) { ensureNotifPermission(Notifications).catch(() => {}); }
       try { TimerForegroundService!.start(endAtRef.current); } catch {}
     } else {
       showOrUpdateTimerNotification(total, true).catch(() => {});
@@ -229,19 +276,23 @@ export function TimerProvider({ children }: PropsWithChildren) {
     }
     endAtRef.current = null;
     setRunning(false);
+    setFinished(false);
+    stopSound();
+    Vibration.cancel();
     if (hasNativeTimerService()) {
-      try { TimerForegroundService!.stop(); } catch {}
+      try { TimerForegroundService!.pause(); } catch {}
     } else {
       cancelTimerDoneNotification().catch(() => {});
       showOrUpdateTimerNotification(left, false).catch(() => {});
     }
-  }, [remaining]);
+  }, [remaining, stopSound]);
 
   const reset = useCallback(() => {
     endAtRef.current = null;
     setRunning(false);
     setRemaining(0);
     setConfiguredTotal(0);
+    setFinished(false);
     stopSound();
     Vibration.cancel();
     if (hasNativeTimerService()) {
@@ -251,7 +302,13 @@ export function TimerProvider({ children }: PropsWithChildren) {
     dismissTimerNotification().catch(() => {});
   }, [stopSound]);
 
-  const value = useMemo(() => ({ remaining, running, configuredTotal, start, pause, reset }), [remaining, running, configuredTotal, start, pause, reset]);
+  const dismissFinished = useCallback(() => {
+    setFinished(false);
+    stopSound();
+    Vibration.cancel();
+  }, [stopSound]);
+
+  const value = useMemo(() => ({ remaining, running, configuredTotal, finished, start, pause, reset, dismissFinished }), [remaining, running, configuredTotal, finished, start, pause, reset, dismissFinished]);
   return <TimerContext.Provider value={value}>{children}</TimerContext.Provider>;
 }
 

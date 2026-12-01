@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { AlarmClock, Check, Headphones, MoreVertical, Plus, Trash2, X } from 'lucide-react-native';
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -78,10 +78,22 @@ const AlarmRow = memo(function AlarmRow({
   onLongPress, onPress, onToggleSelect, onToggle,
 }: AlarmRowProps) {
   const details = [alarm.label.trim(), repeatSummary(alarm.repeat, alarm.customDays)].filter(Boolean).join(' · ');
-  const rowStyle = [styles.alarmRow, { backgroundColor: selected ? selectedBg : bg, borderColor: selected ? selectedBorder : border }];
 
-  const content = (
-    <>
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={selectionMode ? `Select alarm ${formatTime(alarm.hour, alarm.minute)}` : `Edit alarm ${formatTime(alarm.hour, alarm.minute)}`}
+      delayLongPress={250}
+      onLongPress={() => onLongPress(alarm.id)}
+      onPress={() => {
+        if (selectionMode) onToggleSelect(alarm.id);
+        else onPress(alarm);
+      }}
+      style={[
+        styles.alarmRow,
+        { backgroundColor: selected ? selectedBg : bg, borderColor: selected ? selectedBorder : border },
+      ]}
+    >
       {selectionMode ? (
         <View style={[styles.selectCircle, { borderColor: selected ? selectedBorder : mutedColor, backgroundColor: selected ? selectedBorder : 'transparent' }]}>
           {selected ? <Check color={checkColor} size={14} strokeWidth={2.5} /> : null}
@@ -95,21 +107,13 @@ const AlarmRow = memo(function AlarmRow({
           {details || 'Alarm'}
         </ThemedText>
       </View>
-    </>
-  );
-
-  if (selectionMode) {
-    return (
-      <Pressable accessibilityRole="button" accessibilityLabel={`Select alarm ${formatTime(alarm.hour, alarm.minute)}`} onPress={() => onToggleSelect(alarm.id)} style={rowStyle}>
-        {content}
-      </Pressable>
-    );
-  }
-
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Edit alarm ${formatTime(alarm.hour, alarm.minute)}`} delayLongPress={250} onLongPress={() => onLongPress(alarm.id)} onPress={() => onPress(alarm)} style={rowStyle}>
-      {content}
-      <Switch value={alarm.enabled} onValueChange={(value) => onToggle(alarm.id, value)} accessibilityLabel={`Toggle alarm ${formatTime(alarm.hour, alarm.minute)}`} />
+      {!selectionMode ? (
+        <Switch
+          value={alarm.enabled}
+          onValueChange={(value) => onToggle(alarm.id, value)}
+          accessibilityLabel={`Toggle alarm ${formatTime(alarm.hour, alarm.minute)}`}
+        />
+      ) : null}
     </Pressable>
   );
 });
@@ -126,6 +130,8 @@ export default function AlarmScreen() {
   const [now, setNow] = useState(() => new Date());
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const selectedIdsRef = useRef<Set<string>>(new Set());
+  const suppressToggleRef = useRef<{ id: string; at: number } | null>(null);
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 15000);
@@ -176,28 +182,41 @@ export default function AlarmScreen() {
   const cancelSelection = useCallback(() => {
     setSelectionMode(false);
     setSelectedIds(new Set());
+    selectedIdsRef.current = new Set();
   }, []);
 
   const enterSelectionMode = useCallback((id: string) => {
+    suppressToggleRef.current = { id, at: Date.now() };
     setSelectionMode(true);
-    setSelectedIds(new Set([id]));
+    const next = new Set([id]);
+    setSelectedIds(next);
+    selectedIdsRef.current = next;
   }, []);
 
   const toggleSelect = useCallback((id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      if (next.size === 0) setSelectionMode(false);
-      return next;
-    });
+    const suppress = suppressToggleRef.current;
+    if (suppress && suppress.id === id && Date.now() - suppress.at < 400) {
+      suppressToggleRef.current = null;
+      return;
+    }
+    suppressToggleRef.current = null;
+    const prev = selectedIdsRef.current;
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    selectedIdsRef.current = next;
+    setSelectedIds(next);
+    if (next.size === 0) setSelectionMode(false);
   }, []);
 
   const deleteSelected = useCallback(() => {
-    setAlarms((prev) => prev.filter((a) => !selectedIds.has(a.id)));
+    const ids = selectedIdsRef.current;
+    if (ids.size === 0) return;
+    setAlarms((prev) => prev.filter((a) => !ids.has(a.id)));
     setSelectionMode(false);
     setSelectedIds(new Set());
-  }, [selectedIds, setAlarms]);
+    selectedIdsRef.current = new Set();
+  }, [setAlarms]);
 
   useEffect(() => {
     if (!selectionMode) {
@@ -275,6 +294,7 @@ export default function AlarmScreen() {
         ) : (
           <FlatList
             data={sortedAlarms}
+            extraData={{ selectionMode, selectedIds }}
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.listContent}
             renderItem={({ item }) => (
@@ -315,8 +335,8 @@ export default function AlarmScreen() {
       <AddAlarmSheet isOpen={isSheetOpen} onClose={closeSheet} onSave={saveAlarm} editingAlarm={editingAlarm} />
 
       {!isEarphoneConnected ? (
-        <View style={styles.blockOverlay} pointerEvents="auto">
-          <View style={[styles.blockCard, { backgroundColor: theme.backgroundElement, borderColor: theme.backgroundSelected }]}>
+        <View style={styles.blockOverlay} pointerEvents="box-none">
+          <View style={[styles.blockCard, { backgroundColor: theme.backgroundElement, borderColor: theme.backgroundSelected }]} pointerEvents="auto">
             <View style={[styles.blockIconWrap, { backgroundColor: theme.background, borderColor: theme.backgroundSelected }]}>
               <Headphones color={theme.text} size={28} strokeWidth={1.8} />
             </View>
@@ -427,6 +447,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
-    minWidth: 64,
+    minWidth: 72,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.two,
   },
 });

@@ -6,6 +6,7 @@ import { Animated, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AlarmRinger } from '@/components/alarm-ringer';
+import { TimerRinger } from '@/components/timer-ringer';
 import { BottomNav } from '@/components/bottom-nav';
 import { useTheme } from '@/hooks/use-theme';
 import { AlarmsProvider } from '@/providers/alarms';
@@ -60,6 +61,7 @@ function AppShell() {
         </Animated.View>
         {!hideBottomNav ? (override ?? <BottomNav />) : null}
         <AlarmRinger />
+        <TimerRinger />
       </View>
     </ThemeProvider>
   );

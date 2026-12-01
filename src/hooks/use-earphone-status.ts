@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState } from 'react-native';
 
 export type EarphoneRouteType = 'wired' | 'bluetooth' | 'none';
 
@@ -53,8 +54,14 @@ export function useEarphoneStatus() {
       setIsEarphoneConnected(status.connected);
       setRouteType(status.routeType);
     });
-    return () => sub.remove();
-  }, [nativeDetector]);
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshEarphoneStatus().catch(() => {});
+    });
+    return () => {
+      sub.remove();
+      appSub.remove();
+    };
+  }, [nativeDetector, refreshEarphoneStatus]);
 
   return useMemo(
     () => ({

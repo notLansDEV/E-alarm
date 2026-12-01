@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android", "web"],
+  "apple": {
+    "modules": ["AlarmNativeModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.alarmnative.AlarmNativeModule"]
+  }
+}
