@@ -32,6 +32,7 @@ function formatNotifTime(totalSeconds: number) {
 
 let notifPermGranted: boolean | null = null;
 let timerChannelSet = false;
+let timerNotifHandlerSet = false;
 
 async function ensureNotifPermission(Notifications: NotificationsModule) {
   if (notifPermGranted === true) return true;
@@ -81,6 +82,13 @@ async function dismissTimerNotification() {
   if (!Notifications) return;
   try { await Notifications.dismissNotificationAsync(TIMER_NOTIF_ID); } catch {}
   try { await Notifications.cancelScheduledNotificationAsync(TIMER_NOTIF_ID); } catch {}
+}
+
+async function dismissTimerFinishedPopup() {
+  const Notifications = getNotif();
+  if (!Notifications) return;
+  try { await Notifications.dismissNotificationAsync('timer-finished-popup'); } catch {}
+  try { await Notifications.cancelScheduledNotificationAsync('timer-finished-popup'); } catch {}
 }
 
 let timerDoneChannelSet = false;
@@ -234,6 +242,41 @@ export function TimerProvider({ children }: PropsWithChildren) {
         setFinished(true);
         Vibration.vibrate([0, 500, 300, 500], true);
         playSound();
+        const Notifications = getNotif();
+        if (Notifications) {
+          ensureNotifPermission(Notifications).then((ok) => {
+            if (!ok) return;
+            if (!timerNotifHandlerSet) {
+              try {
+                Notifications.setNotificationHandler({
+                  handleNotification: async () => ({
+                    shouldShowAlert: true, shouldPlaySound: true, shouldSetBadge: false, shouldShowBanner: true, shouldShowList: true,
+                  }),
+                });
+                timerNotifHandlerSet = true;
+              } catch {}
+            }
+            if (Platform.OS === 'android' && !timerDoneChannelSet) {
+              Notifications.setNotificationChannelAsync('timer-done', {
+                name: 'Timer finished',
+                importance: Notifications.AndroidImportance.HIGH,
+                sound: 'default',
+                vibrationPattern: [0, 500, 300, 500],
+              }).catch(() => {});
+              timerDoneChannelSet = true;
+            }
+            Notifications.scheduleNotificationAsync({
+              identifier: 'timer-finished-popup',
+              content: {
+                title: 'Timer finished',
+                body: '00:00:00',
+                sound: 'default',
+                ...(Platform.OS === 'android' ? { channelId: 'timer-done' } : {}),
+              },
+              trigger: null,
+            }).catch(() => {});
+          }).catch(() => {});
+        }
       }
     };
     tick();
@@ -253,6 +296,7 @@ export function TimerProvider({ children }: PropsWithChildren) {
     setFinished(false);
     stopSound();
     Vibration.cancel();
+    dismissTimerFinishedPopup().catch(() => {});
     if (remaining <= 0) setConfiguredTotal(totalSeconds ?? total);
     setRemaining(total);
     endAtRef.current = Date.now() + total * 1000;
@@ -279,6 +323,7 @@ export function TimerProvider({ children }: PropsWithChildren) {
     setFinished(false);
     stopSound();
     Vibration.cancel();
+    dismissTimerFinishedPopup().catch(() => {});
     if (hasNativeTimerService()) {
       try { TimerForegroundService!.pause(); } catch {}
     } else {
@@ -295,6 +340,7 @@ export function TimerProvider({ children }: PropsWithChildren) {
     setFinished(false);
     stopSound();
     Vibration.cancel();
+    dismissTimerFinishedPopup().catch(() => {});
     if (hasNativeTimerService()) {
       try { TimerForegroundService!.stop(); } catch {}
     }
@@ -306,6 +352,7 @@ export function TimerProvider({ children }: PropsWithChildren) {
     setFinished(false);
     stopSound();
     Vibration.cancel();
+    dismissTimerFinishedPopup().catch(() => {});
   }, [stopSound]);
 
   const value = useMemo(() => ({ remaining, running, configuredTotal, finished, start, pause, reset, dismissFinished }), [remaining, running, configuredTotal, finished, start, pause, reset, dismissFinished]);

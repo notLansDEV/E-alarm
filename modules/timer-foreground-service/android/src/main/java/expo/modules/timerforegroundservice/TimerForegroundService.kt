@@ -242,16 +242,31 @@ class TimerForegroundService : Service() {
     }
     val pi = PendingIntent.getActivity(this, 1, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
+    val dismissIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("earphonealarmclock://timer?action=dismiss")).apply {
+      setPackage(packageName)
+      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+    val dismissPi = PendingIntent.getActivity(this, 2, dismissIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+    val restartIntent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("earphonealarmclock://timer?action=restart")).apply {
+      setPackage(packageName)
+      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+    val restartPi = PendingIntent.getActivity(this, 3, restartIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
     val n = NotificationCompat.Builder(this, DONE_CHANNEL_ID)
       .setContentTitle("Timer finished")
       .setContentText("00:00:00")
       .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+      .setOngoing(true)
       .setAutoCancel(true)
       .setContentIntent(pi)
       .setFullScreenIntent(pi, true)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_ALARM)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+      .addAction(0, "Dismiss", dismissPi)
+      .addAction(0, "Restart", restartPi)
       .build()
     nm.notify(DONE_NOTIF_ID, n)
   }
