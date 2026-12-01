@@ -1,3 +1,4 @@
+import { setAudioModeAsync } from 'expo-audio';
 import { DarkTheme, DefaultTheme, Slot, ThemeProvider, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -6,6 +7,7 @@ import { Animated, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AlarmRinger } from '@/components/alarm-ringer';
+import { FirstLaunchPermissions } from '@/components/first-launch-permissions';
 import { TimerRinger } from '@/components/timer-ringer';
 import { BottomNav } from '@/components/bottom-nav';
 import { useTheme } from '@/hooks/use-theme';
@@ -37,6 +39,11 @@ function AppShell() {
 
   useEffect(() => {
     SplashScreen.hideAsync();
+    setAudioModeAsync({
+      playsInSilentMode: true,
+      interruptionMode: 'doNotMix',
+      shouldPlayInBackground: true,
+    }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -60,6 +67,7 @@ function AppShell() {
           <Slot />
         </Animated.View>
         {!hideBottomNav ? (override ?? <BottomNav />) : null}
+        <FirstLaunchPermissions />
         <AlarmRinger />
         <TimerRinger />
       </View>

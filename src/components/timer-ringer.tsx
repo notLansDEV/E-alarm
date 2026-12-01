@@ -1,3 +1,5 @@
+import * as Linking from 'expo-linking';
+import { useCallback, useEffect, useRef } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -8,12 +10,33 @@ import { useTimer } from '@/providers/timer';
 export function TimerRinger() {
   const theme = useTheme();
   const { finished, dismissFinished, reset, start, configuredTotal } = useTimer();
+  const handledUrlRef = useRef<string | null>(null);
 
-  const restart = () => {
+  const restart = useCallback(() => {
     dismissFinished();
     if (configuredTotal > 0) start(configuredTotal);
     else reset();
-  };
+  }, [configuredTotal, dismissFinished, reset, start]);
+
+  useEffect(() => {
+    const handleUrl = (url: string | null | undefined) => {
+      if (!url) return;
+      if (handledUrlRef.current === url) return;
+      try {
+        const parsed = Linking.parse(url);
+        const action = String((parsed.queryParams?.action as string | undefined) ?? '');
+        if (action !== 'dismiss' && action !== 'restart') return;
+        handledUrlRef.current = url;
+        if (action === 'dismiss') dismissFinished();
+        if (action === 'restart') restart();
+        setTimeout(() => { if (handledUrlRef.current === url) handledUrlRef.current = null; }, 1500);
+      } catch {}
+    };
+
+    Linking.getInitialURL().then(handleUrl).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => handleUrl(url));
+    return () => sub.remove();
+  }, [dismissFinished, restart]);
 
   return (
     <Modal visible={finished} transparent animationType="fade" onRequestClose={dismissFinished}>
